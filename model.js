@@ -91,5 +91,5 @@ function analyse(rows){
  const damping={anchors,lastRatio,lastStepTop,peaksFit,peaksOnlyTop:peaksFit?.lines[0].next??null,previousModelTop,anchoredTop};
  const projection={damping,nextTop,nextBottom,topWindow:window,bottomWindow:durationWindow(window),
   currentWindow:durationWindow([rows[peak][0],rows[peak][0]]),durations,step,cycle:step+1};
- return {topProb,topAnalogues,projection,joint,peak,low,locked,cycles,prob,analogues,forecast,window,intervals,anchor:anchors.at(-1),ma,dd,elapsed,vol,v14:mean(last-13,last),v90:mean(last-103,last-14),regime:ma?(price(last)>=ma?'Bull':'Bear'):'Onvoldoende data'};
+ return {topProb,topAnalogues,projection,joint,peak,low,locked,cycles,prob,analogues,forecast,window,intervals,anchor:anchors.at(-1),ma,dd,elapsed,vol,v14:mean(last-13,last),v90:mean(last-103,last-14),regime:ma?(price(last)>=ma?'Bull':'Bear'):'Insufficient data'};
 }

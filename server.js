@@ -32,7 +32,7 @@ export default {async fetch(req){
  if(path==='/radar.json'){const d=await data(),r=analyse(d.rows),l=d.rows.at(-1);
  return Response.json({asOf:l[0],price:l[1],topScore:r.topProb===null?null:100*r.topProb,score:r.prob===null?null:100*r.prob,floor:r.joint?.value??r.forecast?.value??null,regime:r.regime,topStart:r.window?.[0]??null,topEnd:r.window?.[1]??null})}
  if(path==='/'||path==='/index.html')return new Response(page,{headers:{'Content-Type':'text/html; charset=utf-8'}});
- const asset=binaries[path];if(!asset)return new Response('Niet gevonden',{status:404});
+ const asset=binaries[path];if(!asset)return new Response('Not found',{status:404});
  const headers={'Content-Type':asset[0]};if(path.endsWith('.apk'))headers['Content-Disposition']='attachment; filename="cyclusradar.apk"';
  return new Response(Uint8Array.from(atob(asset[1]),c=>c.charCodeAt(0)),{headers});
 }};
