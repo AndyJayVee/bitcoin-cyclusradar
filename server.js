@@ -18,9 +18,9 @@ async function hourly(){
   const result=await (await get('https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=60')).json();
   const candles=Object.values(result.result||{}).find(Array.isArray);
   if(!candles?.length)throw Error('intraday unavailable');
-  const data=new Map(intradayCache?.rows||seedHours);
-  for(const c of candles)if(c[0]>0 && Number(c[4])>0)data.set(c[0],Number(c[4]));
-  intradayCache={rows:[...data].sort((a,b)=>a[0]-b[0]),until:Date.now()+300000};
+  const data=new Map((intradayCache?.rows||seedHours).map(row=>[row[0],row]));
+  for(const c of candles)if(c[0]>0 && Number(c[4])>0)data.set(Number(c[0]),[Number(c[0]),Number(c[4]),Number(c[3])]);
+  intradayCache={rows:[...data.values()].sort((a,b)=>a[0]-b[0]),until:Date.now()+300000};
   return intradayCache.rows;
  }catch{return intradayCache?.rows||seedHours}
 }

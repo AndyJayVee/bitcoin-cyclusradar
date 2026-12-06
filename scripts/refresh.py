@@ -55,12 +55,12 @@ fear = old.get("fear",load(ROOT/"fear.json",{}))
 for item in (feeds["sentiment"] or {}).get("data",[]) or []:
     day = dt.datetime.fromtimestamp(int(item["timestamp"]),dt.timezone.utc).date().isoformat()
     if 0<=int(item["value"])<=100: fear[day]=int(item["value"])
-hours = dict(load(OUT/"intraday.json",[]))
+hours = {row[0]:row for row in load(OUT/"intraday.json",[])}
 for values in (feeds["hourly"] or {}).get("result",{}).values():
     if isinstance(values,list):
         for candle in values:
             t=int(candle[0])
-            if float(candle[4])>0 and t <= now.timestamp(): hours[t]=float(candle[4])
-save("intraday.json", sorted(hours.items()))
+            if float(candle[4])>0 and t <= now.timestamp(): hours[t]=[t,float(candle[4]),float(candle[3])]
+save("intraday.json", [hours[t] for t in sorted(hours)])
 save("data.json",{"rows":sorted(rows.values()), "fear":fear, "checked":now.isoformat(), "online":bool((feeds["prices"] or {}).get("values"))})
 print("Last daily price:",max(rows),"hourly samples:",len(hours))

@@ -59,6 +59,18 @@ function drawCharts(){
  const barOpen=last&&Date.now()/1000<last[0]+3600, timeLabel=latestQuote?'Kraken last checked '+new Date(krakenChecked).toISOString().slice(11,16)+' UTC':'Saved hourly data';
  plot('day-plot',visible,{dayStart,label:'Hourly BTC/USD on '+dayKey,empty:intradayStatus==='laden'?'Loading hourly prices…':'No hourly prices available for '+dateText(dayKey)+'.',footer:last?'Hour starting at '+new Date(last[0]*1000).toISOString().slice(11,16)+' UTC · '+usd(last[1])+(barOpen?' (provisional)':'')+' · '+timeLabel:''});
 }
+function observedLow(rows,model,hours,cutoff){
+ const daily=rows[model.low];
+ let low={value:daily[1],when:daily[0],source:'Blockchain.com daily reference'};
+ const start=Date.parse(rows[model.peak][0])/1000;
+ for(const [stamp,close,candleLow] of hours){
+  if(stamp<start||stamp>=cutoff)continue;
+  const hasLow=Number.isFinite(candleLow)&&candleLow>0&&candleLow<=close;
+  const value=hasLow?candleLow:close;
+  if(value<low.value)low={value,when:new Date(stamp*1000).toISOString().slice(0,16).replace('T',' ')+' UTC',source:hasLow?'Kraken hourly candle low':'Kraken hourly close'};
+ }
+ return low;
+}
 function render(){
  if(!dataset)return;
  const all=dataset.rows,cut=el('date').value||all.at(-1)[0],r=all.filter(x=>x[0]<=cut);
@@ -83,7 +95,7 @@ function render(){
  const hist=m.cycles.map((c,i)=>'<tr><td>'+date(c.peak)+'</td><td>'+usd(price(c.peak))+'</td><td>'+date(c.low)+'</td><td>'+usd(price(c.low))+'</td><td>'+date(c.end)+'</td></tr>').join('');
  const cols='<tr><th>Peak date</th><th>Peak</th><th>Bottom date</th><th>Bottom</th><th>Previous peak regained</th></tr>';
  const details=detail('How is the bottom score calculated?', '<p>After a major decline is confirmed, we select the 30 closest historical days in each previously recovered cycle. A hit means that the cycle had already reached its lowest daily price by the selected day. Each cycle has equal weight. This experimental similarity score is not a calibrated probability.</p>'+f('Distance = mean of [(difference in days / 180)², (difference in drawdown / 0.20)², (log₂ of the ratio of volume indices)²]. The volume term is omitted when data is missing.')+f('As of this date: '+m.elapsed+' days since peak · drawdown '+pct(m.dd)+' · volume index '+(m.vol?nf(m.vol,2)+'×':'unknown'))+m.analogues.map((a,i)=>detail('Cycle '+date(a.peak).slice(0,4)+' · '+a.hits+' / '+a.k+' hits', '<p class="history">'+a.pick.join(' · ')+'</p>')).join('')+f('Score = mean of the hit rates across historical cycles. Requires two completed cycles and a confirmed decline.'),'score-model')
- +detail('Retained price fraction and four-year cycle','<p>The estimate uses the highest daily price observed so far. For each completed cycle we calculate the fraction of the peak price retained at the bottom. We fit a power law by least squares using logarithms on both axes.</p>'+f('ln(bottom/peak) = a + b × ln(cycle number)')+(v?f('a = '+nf(v.a,4)+' · b = '+nf(v.b,4)+' · '+usd(P)+' × exp(a + b × ln('+ (m.cycles.length+1)+')) = '+usd(v.value)):'Too few completed cycles.')+f('Peak window = last confirmed peak date + the shortest to longest of the last three available peak-to-peak intervals: '+m.intervals.join(', ')+' days.' )+'<p>A higher daily price moves the provisional peak. If the observed low is already below the model target, the market has passed that level.</p>')
+ +detail('Retained price fraction and four-year cycle','<p>The estimate uses the highest daily price observed so far. For each completed cycle we calculate the fraction of the peak price retained at the bottom. We fit a power law by least squares using logarithms on both axes.</p>'+f('ln(bottom/peak) = a + b × ln(cycle number)')+(v?f('a = '+nf(v.a,4)+' · b = '+nf(v.b,4)+' · '+usd(P)+' × exp(a + b × ln('+ (m.cycles.length+1)+')) = '+usd(v.value)):'Too few completed cycles.')+f('Peak window = last confirmed peak date + the shortest to longest of the last three available peak-to-peak intervals: '+m.intervals.join(', ')+' days.' )+'<p>A higher daily price moves the provisional peak. If the observed low is already below the model target, the market has passed that level.</p>','fraction-model')
  +detail('Joint model for peaks and bottoms', '<p>With at least three completed cycles, we fit one shared damping factor r and separate coefficients for peaks and bottoms. We test r from 0.002 to 0.999 in steps of 0.001 and choose the value that minimizes the sum of squared log errors.</p>'+f('P(n) = exp(a + b × r^(n−1))')+(m.joint?m.joint.lines.map((l,i)=>f((i?'Bottom':'Peak')+': a = '+nf(l.a,4)+' · b = '+nf(l.b,4)+' · r = '+nf(m.joint.r,3)+' · next model estimate '+usd(l.next))).join('')+f('Residual e = ln(observed/model). β = Σ(e_peak × e_bottom) / Σ(e_peak²) = '+nf(m.joint.beta,3))+f('Adjusted bottom = '+usd(m.joint.lines[1].next)+' × ('+usd(P)+' / '+usd(m.joint.lines[0].next)+')^'+nf(m.joint.beta,3)+' = '+usd(m.joint.value)):'Too few cycles for the joint model. The card uses the retained-fraction estimate when available.')+'<p>The curves are fitted to historical turning points. Their fit to those points does not establish how well they predict future cycles.</p>')
  +detail('Market phase, volume and sentiment',f('Bull when the daily price is at or above the 200-observation moving average. Bear below it. '+usd(end[1])+' versus '+(m.ma?usd(m.ma):'unknown'))+f('Volume index = average BTC volume over the last 14 days / average over the preceding 90 days: '+(m.vol?nf(m.v14)+' / '+nf(m.v90)+' = '+nf(m.vol,2)+'×':'insufficient volume history'))+'<p>Fear &amp; Greed is an external index shown separately from the bottom score. Source: Alternative.me. Value on '+end[0]+': '+(fear??'unknown')+'.</p>','phase-model')
  +detail('Turning points, dates and sources','<p>A record remains provisional until 270 days have passed without a new high and price has fallen at least 35% from that record. The cycle bottom is the lowest daily price before the market regains the previous peak. Only then can that cycle serve as a historical reference. Calculations use data available up to the selected date. Daily USD reference prices can differ from intraday exchange prices.</p><div class="scroll"><table>'+cols+hist+'</table></div><p><a href="https://www.blockchain.com/explorer/charts/market-price">Blockchain.com · BTC/USD</a> · <a href="https://data.bitcoinity.org/markets/volume">Bitcoinity · BTC/USD volume</a> · <a href="https://alternative.me/crypto/fear-and-greed-index/">Alternative.me · Fear &amp; Greed</a></p>');
@@ -101,8 +113,11 @@ function render(){
  const compareCard=(label,val,id,note)=>'<article class="metric"><h3 class="label">'+label+'</h3>'+numberLink(label,usd(val),id)+'<small>'+note+'</small></article>';
  const comparison='<section class="panel"><h2>Three estimates for peak '+projection.cycle+'</h2><p class="note">'+peaks.length+' confirmed peaks · '+m.cycles.length+' completed peak–bottom pairs · '+dateText(end[0])+'</p><div class="metrics">'+compareCard('Latest growth step',d.lastStepTop,'step-model','From the last confirmed daily peak')+compareCard('All peaks',d.peaksOnlyTop,'peaks-model','Damping fitted to the peak curve')+compareCard('Peaks and bottoms',projection.nextTop,'next-model','Shared damping fitted to completed pairs')+'</div></section>';
  const anchorInfo=d.anchoredTop?detail('How much does the starting price matter?', '<p>We apply the growth factor from the joint curve to the last observed peak. This isolates the effect of using the observed starting price.</p>'+f(usd(latest)+' × ('+usd(projection.nextTop)+' / '+usd(d.previousModelTop)+') = '+usd(d.anchoredTop))):'';
+ const low=observedLow(r,m,intraday,follow?Date.now()/1000:Date.parse(cut)/1000+86400);
+ const lows='<section class="panel" id="cycle-lows"><h2>Current cycle lows</h2><div class="metrics">'+compareCard('Lowest price observed',low.value,'observed-model',low.source+' · '+low.when)+compareCard('Bottom target · joint model',m.joint?.value,'floor-model','Estimated from completed peak–bottom pairs')+compareCard('Bottom target · retained fraction',v?.value,'fraction-model','Estimated from the fraction retained after each peak')+'</div></section>';
+ const observedInfo=detail('Where was the lowest price observed?',f(usd(low.value)+' · '+low.source+' · '+low.when)+'<p>Lowest available price since the daily peak on '+date(m.peak)+'. The comparison uses daily reference prices and available Kraken BTC/USD hourly lows. Older hourly samples may contain only the close. Times refer to the start of the UTC candle. Exchange coverage is partial, and a lower price can still occur.</p>','observed-model');
  const open=Array.from(document.querySelectorAll('.method details[open]')).map(d=>d.querySelector('summary')?.textContent);
- el('result').innerHTML=radarHeader+timeline+'<div class="projections" id="ramingen">'+forecasts+'</div>'+comparison+'<p class="window-status"><a href="#next-model" data-open="next-model">Peak window · '+topState+'</a></p><div id="price" class="radar-grid">'+chartShell('day-plot','Intraday chart','BTC/USD · hourly prices · '+dateText(dayKey)+' UTC')+chartShell('cycle-plot','Cycle chart','BTC/USD · daily prices on a logarithmic scale')+'</div><section id="berekeningen" class="panel method" aria-label="Model calculations"><h2>How the models work</h2>'+stepInfo+peaksInfo+future+anchorInfo+currentFormula+distanceFormula+topFormula+details+'</section>';
+ el('result').innerHTML=lows+radarHeader+timeline+'<div class="projections" id="ramingen">'+forecasts+'</div>'+comparison+'<p class="window-status"><a href="#next-model" data-open="next-model">Peak window · '+topState+'</a></p><div id="price" class="radar-grid">'+chartShell('day-plot','Intraday chart','BTC/USD · hourly prices · '+dateText(dayKey)+' UTC')+chartShell('cycle-plot','Cycle chart','BTC/USD · daily prices on a logarithmic scale')+'</div><section id="berekeningen" class="panel method" aria-label="Model calculations"><h2>How the models work</h2>'+stepInfo+peaksInfo+future+anchorInfo+observedInfo+currentFormula+distanceFormula+topFormula+details+'</section>';
  for(const d of document.querySelectorAll('.method details'))if(open.includes(d.querySelector('summary')?.textContent))d.open=true;
  mountAtlas();drawCharts();const stale=(Date.now()-Date.parse(all.at(-1)[0]))/86400000>3;
  el('notice').textContent='As of '+dateText(end[0])+' UTC · '+(dataset.online?'Daily data':'Saved daily data')+(stale?' · Latest data is out of date':'');
@@ -113,8 +128,8 @@ async function load(path){
  dataset=d;el('date').min=d.rows[0][0];el('date').max=d.rows.at(-1)[0];if(follow)el('date').value=el('date').max;render();
 }
 function mergeHours(){
- const merged=new Map([...packed,...kraken].map(p=>[p[0],p[1]]));
- intraday=Array.from(merged.entries()).sort((a,b)=>a[0]-b[0]);if(view)render();
+ const merged=new Map([...packed,...kraken].map(p=>[p[0],p]));
+ intraday=Array.from(merged.values()).sort((a,b)=>a[0]-b[0]);if(view)render();
 }
 async function refreshKraken(){
  if(!follow||document.hidden||requestingKraken)return;
@@ -124,7 +139,7 @@ async function refreshKraken(){
   const r=await fetch('https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=60',{signal:c.signal,cache:'no-store'});
   if(!r.ok)return;const d=await r.json();if(d.error?.length||!d.result)return;
   const candles=Object.entries(d.result).find(([key,a])=>key!=='last'&&Array.isArray(a))?.[1];
-  if(!candles)return;const points=candles.map(a=>[Number(a[0]),Number(a[4])]).filter(p=>Number.isFinite(p[0])&&p[0]>0&&Number.isFinite(p[1])&&p[1]>0);
+  if(!candles)return;const points=candles.map(a=>[Number(a[0]),Number(a[4]),Number(a[3])]).filter(p=>Number.isFinite(p[0])&&p[0]>0&&Number.isFinite(p[1])&&p[1]>0);
   if(!points.length)return;
   kraken=points;krakenChecked=Date.now();intradayStatus='gereed';mergeHours();
  }catch{}finally{clearTimeout(timer);requestingKraken=false}
