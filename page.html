@@ -27,7 +27,41 @@ function projectionCard(id,title,value,win,formula,primary=false){
 }
 function metric(id,title,value,note,level=null){return '<article id="'+id+'" class="metric"><h2 class="label">'+title+'</h2>'+numberLink(title,value,targets[id])+'<small>'+note+'</small>'+(Number.isFinite(level)?'<div class="meter" aria-hidden="true"><i style="width:'+Math.min(100,Math.max(0,level))+'%"></i></div>':'')+'</article>'}
 const abbr=v=>v>=1000000?'$'+nf(v/1000000,1)+'m':v>=1000?'$'+nf(v/1000,1)+'k':usd(v);
-function chartShell(id,title,info){return '<section class="panel"><div class="plothead"><div><h2>'+title+'</h2><p class="note">'+info+'</p></div></div><div id="'+id+'" class="chart-surface"></div><div class="plotread" id="'+id+'-read" aria-live="polite"></div></section>'}
+function chartShell(id,title,info){return '<section class="panel"><div class="plothead"><div><h2>'+title+'</h2><p class="note">'+info+'</p></div></div><div id="'+id+'" class="chart-surface"></div><div class="plotread" id="'+id+'-read" aria-live="polite"></div>'+(id==='cycle-plot'?'<div id="saw-extra"><div id="saw-info"></div><h3>Logarithmic calculation</h3><div id="saw-math" class="note"></div></div>':'')+'</section>'}
+let sawMode=true;
+document.addEventListener('change',e=>{if(e.target.id==='cycle-mode'){sawMode=e.target.value==='saw';drawCharts()}});
+function swingFit(legs){
+ if(legs.length<2)return null;
+ const x=legs.map((_,i)=>Math.log(i+1)), y=legs.map(l=>Math.log(l.size));
+ const mean=a=>a.reduce((v,t)=>v+t,0)/a.length,X=mean(x),Y=mean(y);
+ const b=Math.min(0,mean(x.map((v,i)=>(v-X)*(y[i]-Y)))/mean(x.map(v=>(v-X)**2)));
+ const a=Y-b*X,n=x.length+1,days=legs.map(l=>l.days).sort((a,b)=>a-b);
+ return {a,b,n,size:Math.exp(a)*n**b,days:Math.round((days[Math.floor(days.length/2)]+days[Math.floor((days.length-1)/2)])/2)};
+}
+function sawChart(r,marks){
+ const pts=marks.filter(p=>!p.open).map(p=>[Date.parse(r[p.i][0])/1000,r[p.i][1]]);
+ const legs=[[],[]],tests=[];
+ for(let i=1;i<pts.length;i++){
+  const [t,p]=pts[i-1],[u,q]=pts[i],side=i%2,group=legs[side],fit=swingFit(group);
+  if(fit){const prediction=p*Math.exp(side?-fit.size:fit.size);tests.push(new Date(u*1000).getUTCFullYear()+(side?' low':' peak')+' · projected '+usd(prediction)+' · observed '+usd(q)+' · error '+nf(100*(prediction/q-1),1)+'%')}
+  if(q!==p)group.push({days:(u-t)/86400,size:Math.abs(Math.log(q/p))});
+ }
+ const cut=pts.length-1,models=legs.map(swingFit),list=[],steps=[];
+ if(models.every(Boolean)){
+  for(const side of [1,0,1]){
+   const f=models[side],[t,p]=pts.at(-1),n=f.n++,size=Math.exp(f.a)*n**f.b;
+   const q=p*Math.exp(side?-size:size),u=t+86400*f.days;
+   if(!(q>0&&Number.isFinite(q)))break;
+   pts.push([u,q]);const date=new Date(u*1000).toISOString().slice(0,10);
+   list.push((side?'Low':'Peak')+' · '+date.slice(0,7)+' · <b>'+usd(q)+'</b>'+(date<=r.at(-1)[0]?' (date passed)':''));
+   steps.push(usd(p)+' × exp('+(side?'−':'')+nf(Math.exp(f.a),3)+' × '+n+'^('+nf(f.b,3)+')) = '+usd(q)+' · '+f.days+' days');
+  }
+ }
+ const low=marks.at(-1);
+ el('saw-info').innerHTML='<p class="note">Blue connects daily extremes. Orange dashes show a separate scenario from the latest peak, which may change.</p>'+(list.length?list.join('<br>'):'Too few swings for a projection.')+(low.open?'<p class="note">Low so far · '+usd(r[low.i][1])+' · '+r[low.i][0]+' (excluded from fit)</p>':'');
+ el('saw-math').innerHTML='<p>ln S = a + b × ln n<br>'+models.map((f,i)=>f?(i?'Fall':'Rise')+' · ln S = '+nf(f.a,4)+' + ('+nf(f.b,4)+') × ln n':'').join('<br>')+'</p><p>Fit rises and falls separately. For each swing n, measure S = |ln(end / start)|. Regress ln S on ln n with slope capped at zero. Coefficients are rounded for display. Each new turn starts at the preceding estimate. Durations use the historical median per direction.</p>'+steps.join('<br>')+'<details><summary>Historical checks</summary><p>Each check uses only preceding swings and assumes the starting turn was known. Error = estimate / observed − 1. Few examples, hindsight in turn selection and compounding errors limit reliability.</p>'+(tests.join('<br>')||'Too little history.')+'</details>';
+ plot('cycle-plot',pts,{log:true,cut,marks:pts.slice(0,cut+1).map((_,i)=>({i,peak:i%2===0})),label:'Bitcoin swings and projected turns in USD, log scale',footer:'▲ Peak　● Low　┄ Scenario'});
+}
 function plot(id,points,opt={}){
  const box=el(id),read=el(id+'-read');if(!box)return;
  if(points.length<2){box.innerHTML='<div class="empty">'+(opt.empty||'Too few data points to draw this chart.')+'</div>';read.textContent='';return}
@@ -38,12 +72,17 @@ function plot(id,points,opt={}){
  let grid='',marks='';const formatTime=t=>new Date(t*1000).toISOString().slice(11,16);
  for(let i=0;i<4;i++){const u=lower+(upper-lower)*i/3,Y=y(u);grid+='<path d="M'+A+' '+Y+'h'+w+'" stroke="#2b4265"/><text x="'+(A-5)+'" y="'+(Y+4)+'" text-anchor="end">'+abbr(unlog(u))+'</text>'}
  for(let i=0,N=W<370?2:3;i<=N;i++){const t=start+(end-start)*i/N,X=x(t),str=opt.dayStart!=null?(i===N?'24:00':formatTime(t)):new Date(t*1000).getUTCFullYear();grid+='<path d="M'+X+' '+T+'v'+h+'" stroke="#263952" stroke-dasharray="2 5"/><text x="'+X+'" y="'+(H-10)+'" text-anchor="'+(i===0?'start':i===N?'end':'middle')+'">'+str+'</text>'}
- const path=points.map((p,i)=>(i?'L':'M')+x(p[0]).toFixed(2)+' '+y(values[i]).toFixed(2)).join('');
+ const path=points.slice(0,(opt.cut??points.length-1)+1).map((p,i)=>(i?'L':'M')+x(p[0]).toFixed(2)+' '+y(values[i]).toFixed(2)).join('');
  for(const p of opt.marks||[]){const i=p.i,X=x(ts[i]),Y=y(values[i]);marks+=p.peak?'<path fill="#9adfff" d="M'+X+' '+(Y-5)+'l4.8 8h-9.6z"/>':'<circle cx="'+X+'" cy="'+Y+'" r="3.6" fill="'+(p.open?'#101e38':'#ffab69')+'" stroke="#ffab69"/>'}
- const endX=x(ts.at(-1)),endY=y(values.at(-1)),color=opt.log?'#6acbff':'#ffad72',key='fill-'+id;
+ const lastPoint=opt.cut??points.length-1;
+ if(lastPoint<points.length-1){
+  const line=ts.slice(lastPoint).map((t,j)=>(j?'L':'M')+x(t)+' '+y(values[lastPoint+j])).join('');
+  marks+='<path d="'+line+'" stroke="#ffab69" stroke-width="2" stroke-dasharray="5 4" fill="none"/>'+ts.slice(lastPoint+1).map((t,j)=>'<circle cx="'+x(t)+'" cy="'+y(values[lastPoint+j+1])+'" r="3" stroke="#ffab69" fill="#101e38"/>').join('');
+ }
+ const endX=x(ts[lastPoint]),endY=y(values[lastPoint]),color=opt.log?'#6acbff':'#ffad72',key='fill-'+id;
  box.innerHTML='<svg role="img" aria-label="'+opt.label+'" viewBox="0 0 '+W+' '+H+'"><defs><linearGradient id="'+key+'" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="'+color+'" stop-opacity=".24"/><stop offset="1" stop-color="'+color+'" stop-opacity=".01"/></linearGradient></defs><g fill="#aac0db" font-size="12" font-family="ui-monospace,monospace">'+grid+'</g><path fill="url(#'+key+')" d="'+path+' L'+endX+' '+(T+h)+' L'+x(ts[0])+' '+(T+h)+' Z"/><path d="'+path+'" stroke="'+color+'" stroke-width="'+(opt.log?1.5:2.4)+'" stroke-linecap="round" stroke-linejoin="round" fill="none"/>'+marks+'<circle cx="'+endX+'" cy="'+endY+'" r="4.3" stroke="'+color+'" fill="none" class="ping"/><circle cx="'+endX+'" cy="'+endY+'" r="3" fill="'+color+'"/><g class="cursor" style="display:none"><path d="M0 '+T+'v'+h+'" stroke="#eaf3ff" stroke-dasharray="3 3"/><circle r="4" fill="#eaf3ff"/></g></svg>';
  const chart=box.firstElementChild,guide=chart.querySelector('.cursor');
- const str=i=>opt.dayStart!=null?formatTime(ts[i])+' UTC · '+usd(raw[i]):dateText(new Date(ts[i]*1000).toISOString().slice(0,10))+' · '+usd(raw[i]);
+ const str=i=>opt.dayStart!=null?formatTime(ts[i])+' UTC · '+usd(raw[i]):(i>opt.cut?'Scenario · ':'')+dateText(new Date(ts[i]*1000).toISOString().slice(0,10))+' · '+usd(raw[i]);
  box.tabIndex=0;box.setAttribute('aria-label',opt.label+'. Use the left and right arrow keys to explore data points.');let pos=points.length-1;
  const show=i=>{pos=i;const X=x(ts[i]);guide.setAttribute('transform','translate('+X+' 0)');guide.lastElementChild.setAttribute('cy',y(values[i]));guide.style.display='';read.textContent=str(i)};
  const reset=()=>{guide.style.display='none';read.textContent=opt.footer||str(points.length-1)};reset();
@@ -53,7 +92,10 @@ function plot(id,points,opt={}){
 function drawCharts(){
  if(!view||!el('cycle-plot'))return;
  const {r,m,end,dayKey}=view,marks=[];m.cycles.forEach(c=>marks.push({i:c.peak,peak:true},{i:c.low}));marks.push({i:m.peak,peak:true});if(m.low!==m.peak)marks.push({i:m.low,open:true});
- plot('cycle-plot',r.map(row=>[Date.parse(row[0]+'T00:00:00Z')/1000,row[1]]),{log:true,marks,label:'Historical Bitcoin price in USD on a logarithmic scale',footer:'▲ Peak　● Bottom　○ Provisional low'});
+ el('cycle-mode').value=sawMode?'saw':'daily';
+ el('saw-extra').hidden=!sawMode||marks.length<3;
+ if(sawMode&&marks.length>=3)sawChart(r,marks);
+ else plot('cycle-plot',r.map(row=>[Date.parse(row[0]+'T00:00:00Z')/1000,row[1]]),{log:true,marks,label:'Historical Bitcoin price in USD on a logarithmic scale',footer:'▲ Peak　● Bottom　○ Provisional low'});
  const dayStart=Date.parse(dayKey+'T00:00:00Z')/1000,visible=intraday.filter(row=>row[0]>=dayStart&&row[0]<dayStart+86400);
  const last=visible.at(-1),latestQuote=last&&krakenChecked&&kraken.some(p=>p[0]===last[0]);
  const barOpen=last&&Date.now()/1000<last[0]+3600, timeLabel=latestQuote?'Kraken last checked '+new Date(krakenChecked).toISOString().slice(11,16)+' UTC':'Saved hourly data';
@@ -117,7 +159,7 @@ function render(){
  const lows='<section class="panel" id="cycle-lows"><h2>Current cycle lows</h2><div class="metrics">'+compareCard('Lowest price observed',low.value,'observed-model',low.source+' · '+low.when)+compareCard('Bottom target · joint model',m.joint?.value,'floor-model','Estimated from completed peak–bottom pairs')+compareCard('Bottom target · retained fraction',v?.value,'fraction-model','Estimated from the fraction retained after each peak')+'</div></section>';
  const observedInfo=detail('Where was the lowest price observed?',f(usd(low.value)+' · '+low.source+' · '+low.when)+'<p>Lowest available price since the daily peak on '+date(m.peak)+'. The comparison uses daily reference prices and available Kraken BTC/USD hourly lows. Older hourly samples may contain only the close. Times refer to the start of the UTC candle. Exchange coverage is partial, and a lower price can still occur.</p>','observed-model');
  const open=Array.from(document.querySelectorAll('.method details[open]')).map(d=>d.querySelector('summary')?.textContent);
- el('result').innerHTML=lows+radarHeader+timeline+'<section id="ramingen"><header class="forecast-head"><h2>Cycle forecasts</h2><a href="#next-model" data-open="next-model">Peak window · '+topState+'</a></header><div class="projections">'+forecasts+'</div>'+comparison+'</section><div id="price" class="radar-grid">'+chartShell('day-plot','Intraday chart','BTC/USD · hourly prices · '+dateText(dayKey)+' UTC')+chartShell('cycle-plot','Cycle chart','BTC/USD · daily prices on a logarithmic scale')+'</div><section id="berekeningen" class="panel method" aria-label="Model calculations"><h2>How the models work</h2>'+stepInfo+peaksInfo+future+anchorInfo+observedInfo+currentFormula+distanceFormula+topFormula+details+'</section>';
+ el('result').innerHTML=lows+radarHeader+timeline+'<section id="ramingen"><header class="forecast-head"><h2>Cycle forecasts</h2><a href="#next-model" data-open="next-model">Peak window · '+topState+'</a></header><div class="projections">'+forecasts+'</div>'+comparison+'</section><div id="price" class="radar-grid">'+chartShell('day-plot','Intraday chart','BTC/USD · hourly prices · '+dateText(dayKey)+' UTC')+chartShell('cycle-plot','Cycle chart','BTC/USD · log scale <select id="cycle-mode" aria-label="Cycle view"><option value="saw">Sawtooth forecast</option><option value="daily">Daily history</option></select>')+'</div><section id="berekeningen" class="panel method" aria-label="Model calculations"><h2>How the models work</h2>'+stepInfo+peaksInfo+future+anchorInfo+observedInfo+currentFormula+distanceFormula+topFormula+details+'</section>';
  for(const d of document.querySelectorAll('.method details'))if(open.includes(d.querySelector('summary')?.textContent))d.open=true;
  mountAtlas();drawCharts();const stale=(Date.now()-Date.parse(all.at(-1)[0]))/86400000>3;
  el('notice').textContent='As of '+dateText(end[0])+' UTC · '+(dataset.online?'Daily data':'Saved daily data')+(stale?' · Latest data is out of date':'');
