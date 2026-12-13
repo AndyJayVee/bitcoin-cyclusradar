@@ -15,6 +15,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       artifact: ${{ steps.bundle.outputs.name }}
     steps:
@@ -31,6 +33,11 @@ jobs:
           if [ -f .cache/feeds/data.json ]; then cp -a .cache/feeds/. public-data/; fi
           python3 scripts/refresh.py
           node scripts/build.mjs
+          git add -f forecasts.json scripts/features.json
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Archive cycle forecasts and dated inputs"
+            git push origin HEAD:main
+          fi
           mkdir -p .cache/feeds
           cp -a public-data/. .cache/feeds/
       - uses: actions/cache/save@v4

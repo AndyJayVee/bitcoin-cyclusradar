@@ -19,3 +19,5 @@ mkdirSync(out+'/downloads',{recursive:true});
 if (!process.argv.includes('--web-only')) cpSync('downloads/cyclusradar.apk',out+'/downloads/cyclusradar.apk');
 write(out+'/.nojekyll','');
 console.log('Peildatum',last[0],radar,result.projection);
+
+await import('./intelligence.mjs');
