@@ -62,3 +62,52 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: ${{ needs.build.outputs.artifact }}
+  cloudflare:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - id: config
+        name: Check Cloudflare configuration
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -n "$TOKEN" && -n "$ACCOUNT" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping Cloudflare until both repository secrets are configured."
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: bundle
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.ready == 'true'
+        with:
+          node-version: '22'
+      - name: Prepare published files
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          mkdir www
+          tar -xf bundle/artifact.tar -C www
+          test -s www/index.html && test -s www/models.html && test -s www/history.html || exit 1
+          npm install --no-save wrangler@4
+      - name: Create or update Bitcoin Cycle Radar
+        if: steps.config.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]] || exit 1
+          project=bitcoincycleradar
+          status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$project")
+          case "$status" in
+            404) npx --no-install wrangler pages project create "$project" --production-branch main ;;
+            200) ;;
+            *) echo "Cloudflare project check failed ($status)"; exit 1 ;;
+          esac
+          npx --no-install wrangler pages deploy www --project-name "$project" --branch main
